@@ -413,7 +413,7 @@ func TestEndToEnd(t *testing.T) {
 				time.Sleep(200 * time.Millisecond)
 			}
 		} else {
-			// The test dialplan plays 1400 Hz when it reads 42.
+			// The test dialplan plays 1400 Hz when the first digit is 4.
 			time.Sleep(800 * time.Millisecond)
 			if ok, why := heard(ws.listen(a.ID, 1500*time.Millisecond), 1400); !ok {
 				t.Errorf("Asterisk did not confirm the digits: %s", why)
