@@ -13,13 +13,15 @@ import (
 
 // Config is every setting SipFleet reads at start.
 type Config struct {
-	AdminPassword string // first start only: the password of user "admin"
-	Listen        string // web UI and API, host:port
-	DataDir       string // database, secret key, TLS certificate
-	SIPHost       string // IP the phones' shared SIP port binds to
-	SIPPort       int    // the phones' shared SIP port
-	LabPort       int    // the built-in Lab server's port
-	RTPStart      int    // RTP port range for calls
+	AdminPassword string   // first start only: the password of user "admin"
+	Listen        string   // web UI and API, host:port
+	DataDir       string   // database, secret key, TLS certificate
+	SIPHost       string   // IP the phones' shared SIP port binds to
+	SIPPort       int      // the phones' shared SIP port
+	Lab           bool     // run the built-in Lab server
+	LabPort       int      // the built-in Lab server's port
+	DevOrigins    []string // extra WebSocket origins, for the Vite dev server only
+	RTPStart      int      // RTP port range for calls
 	RTPEnd        int
 	TLS           string // "off", "auto" (self-signed) or "cert.pem,key.pem"
 	SecretKey     string // optional; otherwise a key file in DataDir
@@ -36,6 +38,20 @@ func Load() (Config, error) {
 		TLS:           strings.ToLower(env("SIPFLEET_TLS", "off")),
 		SecretKey:     os.Getenv("SIPFLEET_SECRET_KEY"),
 		LogLevel:      strings.ToLower(env("SIPFLEET_LOG_LEVEL", "info")),
+	}
+	switch strings.ToLower(env("SIPFLEET_LAB", "on")) {
+	case "on", "true", "1", "yes":
+		c.Lab = true
+	case "off", "false", "0", "no":
+	default:
+		return c, fmt.Errorf("SIPFLEET_LAB must be on or off")
+	}
+	if v := os.Getenv("SIPFLEET_DEV_ORIGINS"); v != "" {
+		for _, o := range strings.Split(v, ",") {
+			if o = strings.TrimSpace(o); o != "" {
+				c.DevOrigins = append(c.DevOrigins, o)
+			}
+		}
 	}
 	var err error
 	if c.SIPPort, err = port("SIPFLEET_SIP_PORT", 5080); err != nil {
