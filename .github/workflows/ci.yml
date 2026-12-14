@@ -1,0 +1,150 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go build, vet and test (with the Lab end-to-end test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -race -coverprofile=coverage.out ./...
+      - run: go build ./cmd/sipfleet
+
+  web:
+    name: Frontend type check, test and build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+  binary:
+    name: Binary with embedded UI, end to end in Lab mode
+    needs: [go, web]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: web/dist
+      - run: make build
+      - name: Serves the web UI
+        run: |
+          SIPFLEET_ADMIN_PASSWORD="$(openssl rand -hex 16)" SIPFLEET_DATA_DIR="$RUNNER_TEMP/smoke" ./bin/sipfleet &
+          pid=$!
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8080/api/v1/health && break; sleep 0.5; done
+          curl -fsS http://127.0.0.1:8080/ | grep -q '<div id="root">'
+          curl -fsS http://127.0.0.1:8080/playback-worklet.js | grep -q registerProcessor
+          kill "$pid"
+          wait "$pid" || true
+      - name: End to end against the built-in Lab
+        run: test/e2e/run.sh lab
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v3
+      - name: Build SipFleet image (not pushed)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          tags: sipfleet:local
+          load: true
+          push: false
+          cache-from: type=gha,scope=sipfleet
+          cache-to: type=gha,mode=max,scope=sipfleet
+      - name: Start with only the admin password
+        run: |
+          docker run -d --name sipfleet --network host -v sipfleet-data:/data \
+            -e SIPFLEET_ADMIN_PASSWORD="$(openssl rand -hex 16)" sipfleet:local
+      - name: Smoke test
+        run: |
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/api/v1/health && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8080/ | grep -q '<div id="root">'
+          docker logs sipfleet 2>&1 | grep -q 'made a new secret key'
+          docker logs sipfleet 2>&1 | grep -q 'Lab server ready'
+      - name: Secret key survives a restart
+        run: |
+          docker restart sipfleet
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/api/v1/health && break; sleep 1; done
+          test "$(docker logs sipfleet 2>&1 | grep -c 'made a new secret key')" = 1
+      - name: Health check reports healthy
+        run: |
+          for i in $(seq 1 30); do
+            test "$(docker inspect -f '{{.State.Health.Status}}' sipfleet)" = healthy && exit 0
+            sleep 2
+          done
+          docker inspect -f '{{json .State.Health}}' sipfleet
+          exit 1
+      - name: Logs
+        if: always()
+        run: docker logs sipfleet || true
+
+  asterisk:
+    name: End to end against Asterisk 24
+    needs: go
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: docker/setup-buildx-action@v3
+      - name: Build Asterisk 24 image (cached)
+        uses: docker/build-push-action@v7
+        with:
+          context: deploy/asterisk
+          tags: sipfleet-asterisk:24
+          load: true
+          cache-from: type=gha,scope=asterisk-24
+          cache-to: type=gha,mode=max,scope=asterisk-24
+      - name: Start Asterisk
+        run: |
+          docker run -d --name sipfleet-asterisk --network host sipfleet-asterisk:24
+          for i in $(seq 1 60); do
+            docker exec sipfleet-asterisk asterisk -rx 'core waitfullybooted' && break
+            sleep 1
+          done
+          docker exec sipfleet-asterisk asterisk -rx 'core show version'
+      - run: make build
+      - run: test/e2e/run.sh asterisk
+      - name: Asterisk logs on failure
+        if: failure()
+        run: docker logs sipfleet-asterisk

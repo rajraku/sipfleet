@@ -1,0 +1,9 @@
+/bin/
+/data/
+/dist/
+.env
+web/node_modules/
+web/dist/*
+!web/dist/.gitkeep
+coverage.out
+*.tsbuildinfo

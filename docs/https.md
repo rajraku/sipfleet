@@ -1,8 +1,8 @@
 # Browser audio needs a secure page
 
-> **Status: planned.** The SipFleet web UI does not exist yet (only the
-> phase 0 spike in `spike/`). This page records a browser rule the UI will
-> have to live with, so nobody is surprised later.
+> **Status:** v0.1 has push-to-talk and the mic picker, and shows a banner
+> when the page isn't a secure context. The per-phone speaker picker is
+> planned for v0.2.
 
 ## The rule
 
@@ -11,13 +11,13 @@ Browsers only give a page access to audio devices when the page is a
 on the same machine. On a plain `http://` address from another PC, the
 browser hides these features completely.
 
-SipFleet's web UI will rely on them for:
+SipFleet's web UI relies on them for:
 
 | Feature | Browser API | Needs a secure page |
 | --- | --- | --- |
 | Push-to-talk (send your mic to chosen phones) | `getUserMedia` | Yes |
 | Mic picker | `enumerateDevices` (names only after mic permission) | Yes |
-| Speaker picker per phone, speaker groups | `HTMLMediaElement.setSinkId` | Yes |
+| Speaker picker per phone, speaker groups (v0.2) | `HTMLMediaElement.setSinkId` | Yes |
 | Listen (hear a phone's audio) | Web Audio + WebSocket | Plays on the default speaker without HTTPS, but picking a speaker needs HTTPS |
 
 Picking a speaker works in Chrome and Edge, Firefox 116 and later, and
@@ -51,11 +51,15 @@ mkcert sipfleet.lan 192.168.1.20 localhost
 # writes sipfleet.lan+2.pem and sipfleet.lan+2-key.pem
 ```
 
-Then start SipFleet with that certificate (planned flags, names may change):
+Then start SipFleet with that certificate:
 
 ```sh
-sipfleet --listen :8443 --tls-cert sipfleet.lan+2.pem --tls-key sipfleet.lan+2-key.pem
+SIPFLEET_LISTEN=0.0.0.0:8443 SIPFLEET_TLS=sipfleet.lan+2.pem,sipfleet.lan+2-key.pem ./bin/sipfleet
 ```
+
+For a quick try without mkcert, `SIPFLEET_TLS=auto` makes a self-signed
+certificate in the data folder. The browser warns once; accept it and the
+page counts as secure.
 
 Each PC that opens the page must trust mkcert's root certificate: copy
 `rootCA.pem` from the folder `mkcert -CAROOT` prints and import it into that

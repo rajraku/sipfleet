@@ -320,7 +320,9 @@ func TestEndToEnd(t *testing.T) {
 	if path := os.Getenv("SIPFLEET_E2E_CONF"); path != "" {
 		var conf string
 		c.must("GET", fmt.Sprintf("/api/v1/pjsip?reveal=1&server=%d", srv.ID), nil, &conf)
-		if err := os.WriteFile(path, []byte(conf), 0o600); err != nil {
+		// 0644 so Asterisk, which may run as its own user, can read the
+		// copy. The passwords in it are throwaway test passwords.
+		if err := os.WriteFile(path, []byte(conf), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if cmd := os.Getenv("SIPFLEET_E2E_RELOAD"); cmd != "" {
